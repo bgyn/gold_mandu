@@ -9,6 +9,7 @@ import 'package:gold_mandu/services/notification_service.dart';
 import 'package:gold_mandu/services/price_updater.dart';
 import 'package:gold_mandu/theme/gold_theme.dart';
 import 'package:gold_mandu/ui/home_page.dart';
+import 'package:gold_mandu/ui/widgets/price_line_chart.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 PriceEntry _entry({
@@ -217,6 +218,53 @@ void main() {
     );
 
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('price history chart shows a tooltip while touched', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: GoldTheme.build(),
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: PriceLineChart(
+              labels: const ['16 Mansir 2083', '17 Mansir 2083'],
+              values: const [244300, 249700],
+              color: GoldColors.accent,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.bySemanticsLabel('Price history chart'),
+      findsOneWidget,
+    );
+
+    final chart = find.byType(PriceLineChart);
+    final rect = tester.getRect(chart);
+    await tester.tapAt(Offset(rect.left + rect.width * 0.3, rect.center.dy));
+    await tester.pump();
+
+    expect(
+      find.bySemanticsLabel(RegExp(r'16 Mansir 2083: Rs\. 2,44,300')),
+      findsOneWidget,
+    );
+
+    await tester.tapAt(Offset(rect.right - 54, rect.center.dy));
+    await tester.pump();
+
+    expect(
+      find.bySemanticsLabel(RegExp(r'17 Mansir 2083: Rs\. 2,49,700')),
+      findsOneWidget,
+    );
+
+    semantics.dispose();
   });
 
   testWidgets('home page renders rates and insights', (tester) async {

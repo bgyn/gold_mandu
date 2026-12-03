@@ -134,10 +134,9 @@ class HistoryCard extends StatelessWidget {
             )
           else
             PriceLineChart(
+              labels: [for (final entry in entries) entry.dateLabel],
               values: values,
               color: GoldColors.accent,
-              startLabel: entries.first.dateLabel,
-              endLabel: entries.last.dateLabel,
             ),
         ],
       ),

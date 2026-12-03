@@ -5,51 +5,166 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/formatters.dart';
 import '../../theme/gold_theme.dart';
 
-class PriceLineChart extends StatelessWidget {
+const double _leftPad = 6;
+const double _rightPad = 52;
+const double _topPad = 10;
+const double _bottomPad = 20;
+
+Rect _plotRectFor(Size size) => Rect.fromLTRB(
+  _leftPad,
+  _topPad,
+  math.max(_leftPad + 1, size.width - _rightPad),
+  math.max(_topPad + 1, size.height - _bottomPad),
+);
+
+bool _sameList<T>(List<T> a, List<T> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
+/// Line chart with the website's Chart.js interaction: touch or drag anywhere
+/// over the plot and a dark tooltip (date + amount) follows the nearest point.
+class PriceLineChart extends StatefulWidget {
   const PriceLineChart({
     super.key,
+    required this.labels,
     required this.values,
     required this.color,
-    required this.startLabel,
-    required this.endLabel,
     this.height = 220,
   });
 
+  final List<String> labels;
   final List<double> values;
   final Color color;
-  final String startLabel;
-  final String endLabel;
   final double height;
 
   @override
+  State<PriceLineChart> createState() => _PriceLineChartState();
+}
+
+class _PriceLineChartState extends State<PriceLineChart> {
+  int? _selected;
+
+  @override
+  void didUpdateWidget(covariant PriceLineChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameList(oldWidget.values, widget.values) ||
+        !_sameList(oldWidget.labels, widget.labels)) {
+      _selected = null;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: height,
-      width: double.infinity,
-      child: CustomPaint(
-        painter: _PriceLineChartPainter(
-          values: values,
-          color: color,
-          startLabel: startLabel,
-          endLabel: endLabel,
-        ),
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = Size(constraints.maxWidth, widget.height);
+        final (labels, values) = _sampled(constraints.maxWidth);
+        final selected = _selected != null && _selected! < values.length
+            ? _selected
+            : null;
+
+        return Semantics(
+          container: true,
+          label: _semanticsLabel(labels, values, selected),
+          child: SizedBox(
+            height: widget.height,
+            width: double.infinity,
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (event) =>
+                  _updateSelection(event.localPosition, size, values.length),
+              onPointerMove: (event) =>
+                  _updateSelection(event.localPosition, size, values.length),
+              onPointerUp: (event) => _dismissIfOutside(event.localPosition, size),
+              onPointerCancel: (_) => _clearSelection(),
+              child: CustomPaint(
+                painter: _PriceLineChartPainter(
+                  labels: labels,
+                  values: values,
+                  color: widget.color,
+                  selected: selected,
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
+  }
+
+  /// Matches the site's point budget: the canvas is downsampled to roughly
+  /// 80/120/180 points depending on screen width before plotting.
+  (List<String>, List<double>) _sampled(double width) {
+    final labels = widget.labels;
+    final values = widget.values;
+    final maxPoints = width < 480 ? 80 : (width < 900 ? 120 : 180);
+    if (values.length <= maxPoints) return (labels, values);
+
+    final outLabels = <String>[];
+    final outValues = <double>[];
+    final step = (values.length - 1) / (maxPoints - 1);
+    for (var i = 0; i < maxPoints; i++) {
+      final index = (i * step).round();
+      outLabels.add(index < labels.length ? labels[index] : '');
+      outValues.add(values[index]);
+    }
+    return (outLabels, outValues);
+  }
+
+  void _updateSelection(Offset position, Size size, int count) {
+    if (count < 2) return;
+    final plot = _plotRectFor(size);
+    if (!plot.contains(position)) {
+      _clearSelection();
+      return;
+    }
+    final ratio = (position.dx - plot.left) / plot.width;
+    final index = math.min(
+      count - 1,
+      math.max(0, (ratio * (count - 1)).round()),
+    );
+    if (index != _selected) {
+      setState(() => _selected = index);
+    }
+  }
+
+  void _dismissIfOutside(Offset position, Size size) {
+    if (!_plotRectFor(size).contains(position)) {
+      _clearSelection();
+    }
+  }
+
+  void _clearSelection() {
+    if (_selected != null) {
+      setState(() => _selected = null);
+    }
+  }
+
+  String _semanticsLabel(List<String> labels, List<double> values, int? selected) {
+    if (selected == null || selected >= values.length) {
+      return 'Price history chart';
+    }
+    final label = selected < labels.length ? labels[selected] : '';
+    return 'Price history chart. $label: ${formatNpr(values[selected])}';
   }
 }
 
 class _PriceLineChartPainter extends CustomPainter {
   _PriceLineChartPainter({
+    required this.labels,
     required this.values,
     required this.color,
-    required this.startLabel,
-    required this.endLabel,
+    required this.selected,
   });
 
+  final List<String> labels;
   final List<double> values;
   final Color color;
-  final String startLabel;
-  final String endLabel;
+  final int? selected;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -58,16 +173,7 @@ class _PriceLineChartPainter extends CustomPainter {
       return;
     }
 
-    const leftPad = 6.0;
-    const rightPad = 52.0;
-    const topPad = 10.0;
-    const bottomPad = 20.0;
-    final plot = Rect.fromLTRB(
-      leftPad,
-      topPad,
-      math.max(leftPad + 1, size.width - rightPad),
-      math.max(topPad + 1, size.height - bottomPad),
-    );
+    final plot = _plotRectFor(size);
 
     var minValue = values.reduce(math.min);
     var maxValue = values.reduce(math.max);
@@ -100,13 +206,12 @@ class _PriceLineChartPainter extends CustomPainter {
       );
     }
 
-    final points = _downsample(values, maxPoints: 320);
     final linePath = Path();
     final fillPath = Path();
 
-    for (var i = 0; i < points.length; i++) {
-      final x = plot.left + plot.width * (i / (points.length - 1));
-      final normalized = (points[i] - minValue) / (maxValue - minValue);
+    for (var i = 0; i < values.length; i++) {
+      final x = plot.left + plot.width * (i / (values.length - 1));
+      final normalized = (values[i] - minValue) / (maxValue - minValue);
       final y = plot.bottom - normalized * plot.height;
       if (i == 0) {
         linePath.moveTo(x, y);
@@ -135,7 +240,7 @@ class _PriceLineChartPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
 
-    final lastValue = points.last;
+    final lastValue = values.last;
     final lastNormalized = (lastValue - minValue) / (maxValue - minValue);
     final lastOffset = Offset(plot.right, plot.bottom - lastNormalized * plot.height);
     canvas.drawCircle(lastOffset, 3.2, Paint()..color = color);
@@ -149,25 +254,130 @@ class _PriceLineChartPainter extends CustomPainter {
 
     _paintLabel(
       canvas,
-      startLabel,
+      labels.isNotEmpty ? labels.first : '',
       Offset(plot.left, plot.bottom + 6),
       color: GoldColors.muted,
     );
     _paintLabel(
       canvas,
-      endLabel,
+      labels.isNotEmpty ? labels.last : '',
       Offset(plot.right, plot.bottom + 6),
       alignRight: true,
       color: GoldColors.muted,
     );
+
+    final index = selected;
+    if (index != null && index >= 0 && index < values.length) {
+      _paintSelection(canvas, size, plot, index, minValue, maxValue);
+    }
   }
 
-  List<double> _downsample(List<double> input, {required int maxPoints}) {
-    if (input.length <= maxPoints) return input;
-    final step = input.length / maxPoints;
-    return List<double>.generate(
-      maxPoints,
-      (index) => input[math.min(input.length - 1, (index * step).floor())],
+  void _paintSelection(
+    Canvas canvas,
+    Size size,
+    Rect plot,
+    int index,
+    double minValue,
+    double maxValue,
+  ) {
+    final x = plot.left + plot.width * (index / (values.length - 1));
+    final normalized = (values[index] - minValue) / (maxValue - minValue);
+    final point = Offset(x, plot.bottom - normalized * plot.height);
+
+    canvas.drawCircle(point, 3, Paint()..color = color);
+    canvas.drawCircle(
+      point,
+      3,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+
+    final title = index < labels.length ? labels[index] : '';
+    _paintTooltip(canvas, size, point, title, formatNpr(values[index]));
+  }
+
+  void _paintTooltip(
+    Canvas canvas,
+    Size size,
+    Offset point,
+    String title,
+    String body,
+  ) {
+    final titlePainter = TextPainter(
+      text: TextSpan(
+        text: title,
+        style: sansStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          color: Colors.white,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final bodyPainter = TextPainter(
+      text: TextSpan(
+        text: body,
+        style: monoStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w400,
+          color: Colors.white,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+
+    const padding = 8.0;
+    const gap = 6.0;
+    const radius = 6.0;
+    const caretSize = 5.0;
+    const caretPadding = 2.0;
+
+    final boxWidth = math.max(titlePainter.width, bodyPainter.width) + padding * 2;
+    final boxHeight =
+        titlePainter.height + gap + bodyPainter.height + padding * 2;
+
+    final left = math.min(
+      math.max(1.0, point.dx - boxWidth / 2),
+      math.max(1.0, size.width - boxWidth - 1),
+    );
+    var top = point.dy - caretPadding - caretSize - boxHeight;
+    var caretUp = false;
+    if (top < 1) {
+      top = point.dy + caretPadding + caretSize;
+      caretUp = true;
+    }
+
+    final rect = Rect.fromLTWH(left, top, boxWidth, boxHeight);
+    final paint = Paint()..color = GoldColors.ink;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(radius)),
+      paint,
+    );
+
+    final caretX = math.min(
+      rect.right - radius - caretSize,
+      math.max(rect.left + radius + caretSize, point.dx),
+    );
+    final caret = Path();
+    if (caretUp) {
+      caret
+        ..moveTo(caretX, rect.top - caretSize)
+        ..lineTo(caretX - caretSize, rect.top)
+        ..lineTo(caretX + caretSize, rect.top);
+    } else {
+      caret
+        ..moveTo(caretX, rect.bottom + caretSize)
+        ..lineTo(caretX - caretSize, rect.bottom)
+        ..lineTo(caretX + caretSize, rect.bottom);
+    }
+    canvas.drawPath(caret..close(), paint);
+
+    titlePainter.paint(canvas, Offset(left + padding, top + padding));
+    bodyPainter.paint(
+      canvas,
+      Offset(left + padding, top + padding + titlePainter.height + gap),
     );
   }
 
@@ -213,9 +423,9 @@ class _PriceLineChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PriceLineChartPainter oldDelegate) {
-    return oldDelegate.values != values ||
+    return !_sameList(oldDelegate.values, values) ||
+        !_sameList(oldDelegate.labels, labels) ||
         oldDelegate.color != color ||
-        oldDelegate.startLabel != startLabel ||
-        oldDelegate.endLabel != endLabel;
+        oldDelegate.selected != selected;
   }
 }
